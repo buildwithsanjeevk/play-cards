@@ -43,6 +43,16 @@ describe('Call Break cards', () => {
     ).toEqual(deck.map(({ suit, rank }) => `${suit}-${rank}`).sort())
   })
 
+  it('deals clockwise starting with the player after the dealer', () => {
+    const deck = createDeck()
+    const hands = dealCards(deck, 2)
+
+    expect(hands[2][0]).toEqual(deck[0])
+    expect(hands[3][0]).toEqual(deck[1])
+    expect(hands[0][0]).toEqual(deck[2])
+    expect(hands[1][0]).toEqual(deck[3])
+  })
+
   it('rejects a deck that does not contain 52 cards', () => {
     expect(() => dealCards(createDeck().slice(0, 51))).toThrow(RangeError)
   })

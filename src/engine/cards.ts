@@ -41,14 +41,20 @@ export function shuffleDeck(
   return shuffled
 }
 
-export function dealCards(deck: readonly Card[]): Hands {
+export function dealCards(
+  deck: readonly Card[],
+  firstPlayerIndex = 0,
+): Hands {
   if (deck.length !== 52) {
     throw new RangeError('A Call Break deck must contain exactly 52 cards.')
+  }
+  if (!Number.isInteger(firstPlayerIndex) || firstPlayerIndex < 0 || firstPlayerIndex > 3) {
+    throw new RangeError('The first player index must be between 0 and 3.')
   }
 
   const hands: Hands = [[], [], [], []]
   deck.forEach((card, index) => {
-    hands[index % hands.length].push(card)
+    hands[(firstPlayerIndex + index) % hands.length].push(card)
   })
 
   return hands

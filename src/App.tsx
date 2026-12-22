@@ -1,5 +1,13 @@
 import { useState } from 'react'
-import { createGame, getLegalCards, playHumanCard, type GameState } from './engine/play'
+import {
+  continueMatch,
+  createMatch,
+  getMatchWinners,
+  playHumanCard,
+  submitHumanBid,
+  type MatchState,
+} from './engine/match'
+import { getLegalCards } from './engine/play'
 import type { Card, Suit } from './engine/cards'
 import './App.css'
 
@@ -65,11 +73,15 @@ function PlayerBadge({
   playerIndex,
   cardsLeft,
   tricksWon,
+  bid,
+  isDealer,
   active,
 }: {
   playerIndex: number
   cardsLeft: number
   tricksWon: number
+  bid: number | null
+  isDealer: boolean
   active: boolean
 }) {
   const isHuman = playerIndex === 0
@@ -78,8 +90,16 @@ function PlayerBadge({
     <div className={`player-badge player-${playerIndex}${active ? ' active' : ''}`}>
       <div className="player-avatar">{isHuman ? 'Y' : PLAYERS[playerIndex][0]}</div>
       <div className="player-copy">
-        <strong>{PLAYERS[playerIndex]}</strong>
-        <span>{isHuman ? 'You' : 'Computer'} · {tricksWon} tricks</span>
+        <strong>{PLAYERS[playerIndex]}{isDealer ? ' · D' : ''}</strong>
+        <span>
+          {bid === null
+            ? isDealer
+              ? 'Dealer'
+              : isHuman
+                ? 'You'
+                : 'Computer'
+            : `Call ${bid} · ${tricksWon} won`}
+        </span>
       </div>
       <div className="cards-left" aria-label={`${cardsLeft} cards left`}>
         <span className="mini-card" />
@@ -91,12 +111,12 @@ function PlayerBadge({
 }
 
 function App() {
-  const [game, setGame] = useState<GameState>(() => createGame())
+  const [game, setGame] = useState<MatchState>(() => createMatch())
   const [selectedCard, setSelectedCard] = useState<Card | null>(null)
-  const [message, setMessage] = useState('Your turn — choose a card to lead.')
+  const [bidSelection, setBidSelection] = useState(1)
+  const [message, setMessage] = useState('Place your call to begin the round.')
 
-  const leadSuit = game.currentTrick[0]?.card.suit
-  const legalCards = getLegalCards(game.hands[0], leadSuit)
+  const legalCards = getLegalCards(game.hands[0], game.currentTrick)
   const sortedHand = [...game.hands[0]].sort(
     (first, second) =>
       SUIT_ORDER[first.suit] - SUIT_ORDER[second.suit] ||
@@ -104,37 +124,67 @@ function App() {
   )
   const visibleTrick =
     game.currentTrick.length > 0 ? game.currentTrick : game.lastTrick ?? []
+  const isMatchComplete = game.phase === 'matchComplete'
+  const isRoundComplete = game.phase === 'roundComplete' || isMatchComplete
+  const winners = isMatchComplete ? getMatchWinners(game) : []
+
+  function submitBid() {
+    try {
+      const nextGame = submitHumanBid(game, bidSelection)
+      setGame(nextGame)
+      setMessage(
+        nextGame.phase === 'playing'
+          ? 'All calls are in. Play a legal card.'
+          : 'Your call is recorded.',
+      )
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not submit your call.')
+    }
+  }
 
   function playSelectedCard() {
-    if (!selectedCard || game.turn !== 0 || game.roundComplete) return
+    if (!selectedCard || game.phase !== 'playing' || game.turn !== 0) return
 
     try {
       const nextGame = playHumanCard(game, selectedCard)
       setGame(nextGame)
       setSelectedCard(null)
-      if (nextGame.roundComplete) {
-        setMessage(`Round complete — you won ${nextGame.tricksWon[0]} tricks.`)
+      if (nextGame.phase === 'roundComplete') {
+        setMessage(`Round ${nextGame.roundNumber} complete. Your score: ${formatScore(nextGame.roundScores[0])}.`)
+      } else if (nextGame.phase === 'matchComplete') {
+        setMessage('The 15-round match is complete.')
       } else if (nextGame.currentTrick.length > 0) {
-        setMessage('Follow suit if you can, then play your card.')
+        setMessage('Follow suit if possible; trump when required.')
       } else {
         const winner = nextGame.lastTrick?.find(
           ({ playerIndex }) => playerIndex === nextGame.turn,
         )
         setMessage(
-          `${winner ? PLAYERS[winner.playerIndex] : 'A player'} won the trick. Your turn.`,
+          `${winner ? PLAYERS[winner.playerIndex] : 'A player'} won the trick.`,
         )
       }
     } catch (error) {
-      setMessage(
-        error instanceof Error ? error.message : 'Could not play that card.',
-      )
+      setMessage(error instanceof Error ? error.message : 'Could not play that card.')
     }
   }
 
-  function startNewDeal() {
-    setGame(createGame())
+  function startNextRound() {
+    try {
+      const nextGame = continueMatch(game)
+      setGame(nextGame)
+      setSelectedCard(null)
+      setBidSelection(1)
+      setMessage('Place your call to begin the round.')
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not start the next round.')
+    }
+  }
+
+  function startNewMatch() {
+    setGame(createMatch())
     setSelectedCard(null)
-    setMessage('Your turn — choose a card to lead.')
+    setBidSelection(1)
+    setMessage('Place your call to begin the round.')
   }
 
   return (
@@ -148,27 +198,99 @@ function App() {
         </a>
         <div className="topbar-meta">
           <span className="online-dot" />
-          PRACTICE TABLE
+          SOLO MATCH
         </div>
-        <button className="new-deal-button" type="button" onClick={startNewDeal}>
-          <span aria-hidden="true">↻</span> New deal
+        <button className="new-deal-button" type="button" onClick={startNewMatch}>
+          <span aria-hidden="true">↻</span> New match
         </button>
       </header>
 
       <section className="game-heading">
         <div>
-          <p className="eyebrow">SOLO · 1 PLAYER + 3 BOTS</p>
+          <p className="eyebrow">1 PLAYER + 3 BOTS · CLOCKWISE</p>
           <h1>Call Break</h1>
-          <p className="subtitle">Four players. Thirteen tricks. Spades are trump.</p>
+          <p className="subtitle">15 rounds · 13 tricks each · Spades are trump</p>
         </div>
         <div className="round-card">
-          <span>TRICK</span>
+          <span>ROUND</span>
           <strong>
-            {Math.min(game.trickNumber, 13)}
-            <small> / 13</small>
+            {game.roundNumber}
+            <small> / 15</small>
           </strong>
         </div>
       </section>
+
+      {game.phase === 'bidding' && (
+        <section className="phase-panel bid-panel" aria-label="Place your bid">
+          <div className="phase-copy">
+            <p className="eyebrow">BIDDING · ROUND {game.roundNumber}</p>
+            <h2>How many tricks will you win?</h2>
+            <p>
+              Calls are 1–13. Bots bid automatically; dealer is {PLAYERS[game.dealerIndex]}.
+            </p>
+          </div>
+          <div className="bid-controls">
+            <label htmlFor="bid-selection">Your call</label>
+            <select
+              id="bid-selection"
+              value={bidSelection}
+              onChange={(event) => setBidSelection(Number(event.target.value))}
+            >
+              {Array.from({ length: 13 }, (_, index) => index + 1).map((bid) => (
+                <option key={bid} value={bid}>
+                  {bid} {bid === 1 ? 'trick' : 'tricks'}
+                </option>
+              ))}
+            </select>
+            <button className="play-button" type="button" onClick={submitBid}>
+              Confirm call <span aria-hidden="true">↗</span>
+            </button>
+          </div>
+          <div className="bid-summary">
+            {game.bids.map((bid, playerIndex) => (
+              <span className={bid === null ? '' : 'bid-made'} key={playerIndex}>
+                {PLAYERS[playerIndex]} <strong>{bid ?? '—'}</strong>
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {isRoundComplete && (
+        <section className={`phase-panel result-panel${isMatchComplete ? ' match-result' : ''}`}>
+          <div className="phase-copy">
+            <p className="eyebrow">
+              {isMatchComplete ? 'MATCH COMPLETE' : `ROUND ${game.roundNumber} COMPLETE`}
+            </p>
+            <h2>
+              {isMatchComplete
+                ? winners.length === 1
+                  ? `${PLAYERS[winners[0]]} wins the match!`
+                  : `It's a tie: ${winners.map((winner) => PLAYERS[winner]).join(', ')}`
+                : 'Round scores are in'}
+            </h2>
+            <p>
+              {isMatchComplete
+                ? 'Highest cumulative score after 15 rounds.'
+                : 'Cumulative scores have been updated.'}
+            </p>
+          </div>
+          <div className="result-scores">
+            {PLAYERS.map((player, index) => (
+              <span key={player}>
+                {player} <strong>{formatScore(game.roundScores[index])}</strong>
+              </span>
+            ))}
+          </div>
+          <button
+            className="play-button"
+            type="button"
+            onClick={isMatchComplete ? startNewMatch : startNextRound}
+          >
+            {isMatchComplete ? 'Play again' : 'Next round'} <span aria-hidden="true">→</span>
+          </button>
+        </section>
+      )}
 
       <section className="game-layout" aria-label="Call Break game table">
         <div className="table-area">
@@ -179,24 +301,36 @@ function App() {
                 playerIndex={playerIndex}
                 cardsLeft={game.hands[playerIndex].length}
                 tricksWon={game.tricksWon[playerIndex]}
-                active={game.turn === playerIndex && !game.roundComplete}
+                bid={game.bids[playerIndex]}
+                isDealer={game.dealerIndex === playerIndex}
+                active={
+                  (game.phase === 'bidding' && game.biddingTurn === playerIndex) ||
+                  (game.phase === 'playing' && game.turn === playerIndex)
+                }
               />
             ))}
             <PlayerBadge
               playerIndex={0}
               cardsLeft={game.hands[0].length}
               tricksWon={game.tricksWon[0]}
-              active={game.turn === 0 && !game.roundComplete}
+              bid={game.bids[0]}
+              isDealer={game.dealerIndex === 0}
+              active={
+                (game.phase === 'bidding' && game.biddingTurn === 0) ||
+                (game.phase === 'playing' && game.turn === 0)
+              }
             />
 
             <div className="table-center">
               <div className="table-watermark">♠</div>
               <p className="table-status">
-                {game.roundComplete
-                  ? 'ROUND COMPLETE'
-                  : game.currentTrick.length > 0
-                    ? `${PLAYERS[game.turn]}'s turn`
-                    : `TRICK ${Math.min(game.trickNumber, 13)}`}
+                {game.phase === 'bidding'
+                  ? `${PLAYERS[game.biddingTurn]} CALLING`
+                  : game.phase === 'playing'
+                    ? `TRICK ${game.trickNumber} · ${PLAYERS[game.turn]}'S TURN`
+                    : isMatchComplete
+                      ? 'MATCH COMPLETE'
+                      : 'ROUND COMPLETE'}
               </p>
               <div className="trick-cards" aria-live="polite">
                 {visibleTrick.map(({ playerIndex, card }) => (
@@ -231,8 +365,8 @@ function App() {
         <aside className="score-panel">
           <div className="panel-title">
             <div>
-              <p className="eyebrow">THIS DEAL</p>
-              <h2>Tricks won</h2>
+              <p className="eyebrow">MATCH SCORE · {game.history.length}/15</p>
+              <h2>Cumulative points</h2>
             </div>
             <span className="panel-icon">✦</span>
           </div>
@@ -241,23 +375,28 @@ function App() {
               <div className={`score-row${index === 0 ? ' you' : ''}`} key={player}>
                 <span className="score-player">
                   <span className="score-avatar">{index === 0 ? 'Y' : player[0]}</span>
-                  {player}
+                  <span className="score-player-copy">
+                    <strong>{player}</strong>
+                    <small>
+                      Call {game.bids[index] ?? '—'} · {game.tricksWon[index]} won
+                    </small>
+                  </span>
                 </span>
-                <strong>{game.tricksWon[index]}</strong>
+                <span className="score-values">
+                  <small>{isRoundComplete ? formatScore(game.roundScores[index]) : '—'}</small>
+                  <strong>{formatScore(game.totalScores[index])}</strong>
+                </span>
               </div>
             ))}
           </div>
+          <div className="score-legend">
+            <span>Round</span>
+            <span>Total</span>
+          </div>
           <div className="score-note">
             <span className="note-icon">i</span>
-            <p>Follow the suit led whenever possible. A spade beats any other suit.</p>
+            <p>Make your call: score call + 0.1 per extra trick. Miss it: lose your call.</p>
           </div>
-          <button
-            className="new-deal-secondary"
-            type="button"
-            onClick={startNewDeal}
-          >
-            Deal new cards <span aria-hidden="true">→</span>
-          </button>
         </aside>
       </section>
 
@@ -268,13 +407,19 @@ function App() {
             <h2>{game.hands[0].length} cards</h2>
           </div>
           <p className="hand-hint">
-            {game.roundComplete
-              ? 'Deal again to play another hand.'
-              : game.turn === 0
-                ? leadSuit
-                  ? `Follow ${leadSuit} if you can`
-                  : 'Select a card to lead the trick'
-                : `${PLAYERS[game.turn]} is playing…`}
+            {game.phase === 'bidding'
+              ? 'Review your cards, then make a call'
+              : game.phase === 'playing'
+                ? game.turn === 0
+                  ? game.currentTrick.length > 0
+                    ? game.currentTrick[0].card.suit === 'spades'
+                      ? 'Follow spades if you have them'
+                      : 'Follow suit; if void, overtrump when possible'
+                    : 'Choose a card to lead'
+                  : `${PLAYERS[game.turn]} is playing…`
+                : isMatchComplete
+                  ? 'Start a new match to play again'
+                  : 'Proceed to the next round'}
           </p>
         </div>
         <div className="hand-cards">
@@ -291,7 +436,7 @@ function App() {
                 key={`${card.suit}-${card.rank}`}
                 card={card}
                 selected={isSelected}
-                disabled={!isLegal || game.turn !== 0 || game.roundComplete}
+                disabled={!isLegal || game.phase !== 'playing' || game.turn !== 0}
                 onClick={() => setSelectedCard(card)}
               />
             )
@@ -306,7 +451,9 @@ function App() {
           <button
             className="play-button"
             type="button"
-            disabled={!selectedCard || game.turn !== 0 || game.roundComplete}
+            disabled={
+              !selectedCard || game.phase !== 'playing' || game.turn !== 0
+            }
             onClick={playSelectedCard}
           >
             Play card <span aria-hidden="true">↗</span>
@@ -316,12 +463,16 @@ function App() {
 
       <footer className="game-footer">
         <span>
-          CALL BREAK <span>·</span> PRACTICE MODE
+          CALL BREAK <span>·</span> 15-ROUND PRACTICE MATCH
         </span>
-        <span>Cards stay on this device</span>
+        <span>Scores are saved for this match only</span>
       </footer>
     </main>
   )
+}
+
+function formatScore(score: number): string {
+  return score > 0 ? `+${score.toFixed(1)}` : score.toFixed(1)
 }
 
 export default App

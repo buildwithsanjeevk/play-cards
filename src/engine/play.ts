@@ -1,18 +1,11 @@
-import {
-  createDeck,
-  dealCards,
-  shuffleDeck,
-  type Card,
-  type Hands,
-  type Suit,
-} from './cards'
+import { createDeck, dealCards, shuffleDeck, type Card, type Hands, type Suit } from './cards'
 
 export interface PlayedCard {
   playerIndex: number
   card: Card
 }
 
-export interface GameState {
+export interface RoundState {
   hands: Hands
   currentTrick: PlayedCard[]
   lastTrick: PlayedCard[] | null
@@ -25,11 +18,31 @@ export interface GameState {
 const PLAYER_COUNT = 4
 const HUMAN_PLAYER = 0
 
-export function getLegalCards(hand: readonly Card[], leadSuit?: Suit): Card[] {
+export function getLegalCards(
+  hand: readonly Card[],
+  trick: readonly PlayedCard[] = [],
+): Card[] {
+  const leadSuit = trick[0]?.card.suit
   if (!leadSuit) return [...hand]
 
   const followingSuit = hand.filter((card) => card.suit === leadSuit)
-  return followingSuit.length > 0 ? followingSuit : [...hand]
+  if (followingSuit.length > 0) return followingSuit
+
+  const spadesInHand = hand.filter((card) => card.suit === 'spades')
+  if (spadesInHand.length === 0) return [...hand]
+
+  const highestSpade = trick
+    .filter(({ card }) => card.suit === 'spades')
+    .reduce<number | undefined>(
+      (highest, { card }) =>
+        highest === undefined || card.rank > highest ? card.rank : highest,
+      undefined,
+    )
+  const winningSpades = spadesInHand.filter(
+    (card) => highestSpade === undefined || card.rank > highestSpade,
+  )
+
+  return winningSpades.length > 0 ? winningSpades : [...hand]
 }
 
 export function getTrickWinner(trick: readonly PlayedCard[]): number {
@@ -49,32 +62,33 @@ export function getTrickWinner(trick: readonly PlayedCard[]): number {
   ).playerIndex
 }
 
-export function createGame(
+export function createRound(
   deck: readonly Card[] = shuffleDeck(createDeck()),
-): GameState {
+  firstPlayerIndex = 0,
+): RoundState {
   return {
-    hands: dealCards(deck),
+    hands: dealCards(deck, firstPlayerIndex),
     currentTrick: [],
     lastTrick: null,
-    turn: HUMAN_PLAYER,
+    turn: firstPlayerIndex,
     trickNumber: 1,
     tricksWon: [0, 0, 0, 0],
     roundComplete: false,
   }
 }
 
-function chooseBotCard(hand: readonly Card[], leadSuit?: Suit): Card {
-  const legalCards = getLegalCards(hand, leadSuit)
+function chooseBotCard(hand: readonly Card[], trick: readonly PlayedCard[]): Card {
+  const legalCards = getLegalCards(hand, trick)
   return legalCards.reduce((lowest, card) =>
     card.rank < lowest.rank ? card : lowest,
   )
 }
 
 function applyCard(
-  state: GameState,
+  state: RoundState,
   playerIndex: number,
   card: Card,
-): GameState {
+): RoundState {
   if (state.roundComplete || state.turn !== playerIndex) {
     throw new Error('It is not this player’s turn.')
   }
@@ -87,10 +101,9 @@ function applyCard(
     throw new Error('This player does not hold that card.')
   }
 
-  const leadSuit = state.currentTrick[0]?.card.suit
-  const legalCards = getLegalCards(hand, leadSuit)
+  const legalCards = getLegalCards(hand, state.currentTrick)
   if (!legalCards.some(({ suit, rank }) => suit === card.suit && rank === card.rank)) {
-    throw new Error('You must follow the suit led when possible.')
+    throw new Error('That card is not legal for this trick.')
   }
 
   const hands = state.hands.map((playerHand) => [...playerHand]) as Hands
@@ -107,7 +120,7 @@ function applyCard(
   }
 
   const winner = getTrickWinner(currentTrick)
-  const tricksWon = [...state.tricksWon] as GameState['tricksWon']
+  const tricksWon = [...state.tricksWon] as RoundState['tricksWon']
   tricksWon[winner] += 1
   const trickNumber = state.trickNumber + 1
 
@@ -123,15 +136,21 @@ function applyCard(
   }
 }
 
-export function playHumanCard(state: GameState, card: Card): GameState {
-  let nextState = applyCard(state, HUMAN_PLAYER, card)
-
+export function advanceRoundBots(state: RoundState): RoundState {
+  let nextState = state
   while (!nextState.roundComplete && nextState.turn !== HUMAN_PLAYER) {
     const botIndex = nextState.turn
-    const leadSuit = nextState.currentTrick[0]?.card.suit
-    const botCard = chooseBotCard(nextState.hands[botIndex], leadSuit)
+    const botCard = chooseBotCard(nextState.hands[botIndex], nextState.currentTrick)
     nextState = applyCard(nextState, botIndex, botCard)
   }
 
   return nextState
+}
+
+export function playRoundHumanCard(state: RoundState, card: Card): RoundState {
+  return advanceRoundBots(applyCard(state, HUMAN_PLAYER, card))
+}
+
+export function getLeadSuit(trick: readonly PlayedCard[]): Suit | undefined {
+  return trick[0]?.card.suit
 }
