@@ -123,7 +123,13 @@ function App() {
       first.rank - second.rank,
   )
   const visibleTrick =
-    game.currentTrick.length > 0 ? game.currentTrick : game.lastTrick ?? []
+    game.currentTrick.length > 0
+      ? game.currentTrick
+      : game.phase === 'roundComplete' || game.phase === 'matchComplete'
+        ? game.lastTrick ?? []
+        : []
+  const pendingCard =
+    game.phase === 'playing' && game.turn === 0 ? selectedCard : null
   const isMatchComplete = game.phase === 'matchComplete'
   const isRoundComplete = game.phase === 'roundComplete' || isMatchComplete
   const winners = isMatchComplete ? getMatchWinners(game) : []
@@ -324,7 +330,9 @@ function App() {
             <div className="table-center">
               <div className="table-watermark">♠</div>
               <p className="table-status">
-                {game.phase === 'bidding'
+                {pendingCard
+                  ? 'CARD PREVIEW · TAP PLAY TO CONFIRM'
+                  : game.phase === 'bidding'
                   ? `${PLAYERS[game.biddingTurn]} CALLING`
                   : game.phase === 'playing'
                     ? `TRICK ${game.trickNumber} · ${PLAYERS[game.turn]}'S TURN`
@@ -351,6 +359,24 @@ function App() {
                     </span>
                   </div>
                 ))}
+                  {pendingCard && (
+                    <div
+                      className="trick-card position-0 pending-card"
+                      aria-label={`Preview: ${cardLabel(pendingCard.rank)} of ${pendingCard.suit}, not played`}
+                    >
+                      <span
+                        className={
+                          pendingCard.suit === 'hearts' ||
+                          pendingCard.suit === 'diamonds'
+                            ? 'red'
+                            : 'black'
+                        }
+                      >
+                        {cardLabel(pendingCard.rank)}
+                        <span>{SUIT_SYMBOLS[pendingCard.suit]}</span>
+                      </span>
+                    </div>
+                  )}
               </div>
             </div>
           </div>
@@ -456,7 +482,7 @@ function App() {
             }
             onClick={playSelectedCard}
           >
-            Play card <span aria-hidden="true">↗</span>
+            Play selected card <span aria-hidden="true">↗</span>
           </button>
         </div>
       </section>
