@@ -1,4 +1,9 @@
-import { createDeck, shuffleDeck, type Card } from './cards'
+import {
+  createDeck,
+  shuffleDeck,
+  type Card,
+  type Hands,
+} from './cards'
 import { estimateBotBid } from './bidding'
 import {
   advanceRoundBots,
@@ -21,7 +26,16 @@ export type MatchPhase =
   | 'roundComplete'
   | 'matchComplete'
 
+export type RedealReason = 'no-spades' | 'no-face-card' | 'low-bid-total'
+
 type Bids = [number | null, number | null, number | null, number | null]
+type DeckFactory = () => readonly Card[]
+
+export interface MatchOptions {
+  deck?: readonly Card[]
+  makeDeck?: DeckFactory
+  firstDealerIndex?: number
+}
 
 export interface MatchState extends RoundState {
   roundNumber: number
@@ -32,19 +46,60 @@ export interface MatchState extends RoundState {
   roundScores: PlayerScores
   totalScores: PlayerScores
   history: RoundResult[]
+  redealCount: number
+  redealReason: RedealReason | null
 }
 
-function advanceBotBids(state: MatchState): MatchState {
+interface BiddingRoundOptions {
+  deck: readonly Card[]
+  makeDeck: DeckFactory
+  roundNumber: number
+  dealerIndex: number
+  totalScores: PlayerScores
+  history: RoundResult[]
+  redealCount: number
+  redealReason: RedealReason | null
+}
+
+const makeShuffledDeck: DeckFactory = () => shuffleDeck(createDeck())
+
+function getInvalidDealReason(hands: Hands): RedealReason | null {
+  if (hands.some((hand) => !hand.some((card) => card.suit === 'spades'))) {
+    return 'no-spades'
+  }
+  if (hands.some((hand) => !hand.some((card) => card.rank >= 11))) {
+    return 'no-face-card'
+  }
+  return null
+}
+
+function advanceBotBids(state: MatchState, makeDeck: DeckFactory): MatchState {
   let next = state
 
   while (next.phase === 'bidding') {
     if (next.bids.every((bid) => bid !== null)) {
+      const bidTotal = next.bids.reduce<number>(
+        (total, bid) => total + (bid ?? 0),
+        0,
+      )
+      if (bidTotal < 8) {
+        return createBiddingRound({
+          deck: makeDeck(),
+          makeDeck,
+          roundNumber: next.roundNumber,
+          dealerIndex: next.dealerIndex,
+          totalScores: next.totalScores,
+          history: next.history,
+          redealCount: next.redealCount + 1,
+          redealReason: 'low-bid-total',
+        })
+      }
+
       const playingState = {
         ...next,
         phase: 'playing' as const,
         turn: (next.dealerIndex + 1) % 4,
       }
-
       return {
         ...playingState,
         ...advanceRoundBots(playingState),
@@ -66,28 +121,73 @@ function advanceBotBids(state: MatchState): MatchState {
   return next
 }
 
-function createFirstRound(deck: readonly Card[]): MatchState {
-  const dealerIndex = 3
-  const firstPlayerIndex = (dealerIndex + 1) % 4
+function createBiddingRound(
+  options: BiddingRoundOptions,
+  attempts = 0,
+): MatchState {
+  if (attempts >= 100) {
+    throw new Error('Could not deal a valid hand after 100 redeals.')
+  }
 
-  return advanceBotBids({
-    ...createRound(deck, firstPlayerIndex),
+  const firstPlayerIndex = (options.dealerIndex + 1) % 4
+  const round = createRound(options.deck, firstPlayerIndex)
+  const invalidReason = getInvalidDealReason(round.hands)
+
+  if (invalidReason) {
+    return createBiddingRound(
+      {
+        ...options,
+        deck: options.makeDeck(),
+        redealCount: options.redealCount + 1,
+        redealReason: invalidReason,
+      },
+      attempts + 1,
+    )
+  }
+
+  return advanceBotBids(
+    {
+      ...round,
+      roundNumber: options.roundNumber,
+      dealerIndex: options.dealerIndex,
+      bids: [null, null, null, null],
+      biddingTurn: firstPlayerIndex,
+      phase: 'bidding',
+      roundScores: [0, 0, 0, 0],
+      totalScores: options.totalScores,
+      history: options.history,
+      redealCount: options.redealCount,
+      redealReason: options.redealReason,
+    },
+    options.makeDeck,
+  )
+}
+
+export function createMatch(options: MatchOptions = {}): MatchState {
+  const makeDeck = options.makeDeck ?? makeShuffledDeck
+  const dealerIndex =
+    options.firstDealerIndex ?? Math.floor(Math.random() * 4)
+  if (!Number.isInteger(dealerIndex) || dealerIndex < 0 || dealerIndex > 3) {
+    throw new RangeError('The first dealer index must be between 0 and 3.')
+  }
+
+  return createBiddingRound({
+    deck: options.deck ?? makeDeck(),
+    makeDeck,
     roundNumber: 1,
     dealerIndex,
-    bids: [null, null, null, null],
-    biddingTurn: firstPlayerIndex,
-    phase: 'bidding',
-    roundScores: [0, 0, 0, 0],
     totalScores: [0, 0, 0, 0],
     history: [],
+    redealCount: 0,
+    redealReason: null,
   })
 }
 
-export function createMatch(deck: readonly Card[] = shuffleDeck(createDeck())): MatchState {
-  return createFirstRound(deck)
-}
-
-export function submitHumanBid(state: MatchState, bid: number): MatchState {
+export function submitHumanBid(
+  state: MatchState,
+  bid: number,
+  makeDeck: DeckFactory = makeShuffledDeck,
+): MatchState {
   if (state.phase !== 'bidding' || state.biddingTurn !== HUMAN_PLAYER) {
     throw new Error('It is not your turn to bid.')
   }
@@ -98,16 +198,21 @@ export function submitHumanBid(state: MatchState, bid: number): MatchState {
   const bids = [...state.bids] as Bids
   bids[HUMAN_PLAYER] = bid
 
-  return advanceBotBids({
-    ...state,
-    bids,
-    biddingTurn: (HUMAN_PLAYER + 1) % 4,
-  })
+  return advanceBotBids(
+    {
+      ...state,
+      bids,
+      biddingTurn: (HUMAN_PLAYER + 1) % 4,
+    },
+    makeDeck,
+  )
 }
 
 function completeRound(state: MatchState): MatchState {
   const bids = state.bids.map((bid) => {
-    if (bid === null) throw new Error('Cannot score a round before all bids are made.')
+    if (bid === null) {
+      throw new Error('Cannot score a round before all bids are made.')
+    }
     return bid
   }) as PlayerScores
   const scores = calculateRoundScores(bids, state.tricksWon)
@@ -121,7 +226,6 @@ function completeRound(state: MatchState): MatchState {
     tricksWon: [...state.tricksWon] as PlayerScores,
     scores,
   }
-  const history = [...state.history, result]
 
   return {
     ...state,
@@ -129,7 +233,7 @@ function completeRound(state: MatchState): MatchState {
       state.roundNumber === MATCH_ROUNDS ? 'matchComplete' : 'roundComplete',
     roundScores: scores,
     totalScores,
-    history,
+    history: [...state.history, result],
   }
 }
 
@@ -146,24 +250,21 @@ export function playHumanCard(state: MatchState, card: Card): MatchState {
 
 export function continueMatch(
   state: MatchState,
-  deck: readonly Card[] = shuffleDeck(createDeck()),
+  makeDeck: DeckFactory = makeShuffledDeck,
 ): MatchState {
   if (state.phase !== 'roundComplete') {
     throw new Error('The next round is not ready yet.')
   }
 
-  const dealerIndex = (state.dealerIndex + 1) % 4
-  const firstPlayerIndex = (dealerIndex + 1) % 4
-
-  return advanceBotBids({
-    ...state,
-    ...createRound(deck, firstPlayerIndex),
+  return createBiddingRound({
+    deck: makeDeck(),
+    makeDeck,
     roundNumber: state.roundNumber + 1,
-    dealerIndex,
-    bids: [null, null, null, null],
-    biddingTurn: firstPlayerIndex,
-    phase: 'bidding',
-    roundScores: [0, 0, 0, 0],
+    dealerIndex: (state.dealerIndex + 1) % 4,
+    totalScores: state.totalScores,
+    history: state.history,
+    redealCount: 0,
+    redealReason: null,
   })
 }
 

@@ -138,11 +138,15 @@ function App() {
     try {
       const nextGame = submitHumanBid(game, bidSelection)
       setGame(nextGame)
-      setMessage(
-        nextGame.phase === 'playing'
-          ? 'All calls are in. Play a legal card.'
-          : 'Your call is recorded.',
-      )
+      if (nextGame.redealCount > game.redealCount && nextGame.redealReason) {
+        setMessage(redealDescription(nextGame.redealReason))
+      } else {
+        setMessage(
+          nextGame.phase === 'playing'
+            ? 'All calls are in. Play a legal card.'
+            : 'Your call is recorded.',
+        )
+      }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not submit your call.')
     }
@@ -234,6 +238,12 @@ function App() {
             <p>
               Calls are 1–13. Bots bid automatically; dealer is {PLAYERS[game.dealerIndex]}.
             </p>
+            {game.redealReason && (
+              <p className="redeal-warning" role="status">
+                {redealDescription(game.redealReason)} ({game.redealCount} redeal
+                {game.redealCount === 1 ? '' : 's'} this round)
+              </p>
+            )}
           </div>
           <div className="bid-controls">
             <label htmlFor="bid-selection">Your call</label>
@@ -438,9 +448,7 @@ function App() {
               : game.phase === 'playing'
                 ? game.turn === 0
                   ? game.currentTrick.length > 0
-                    ? game.currentTrick[0].card.suit === 'spades'
-                      ? 'Follow spades if you have them'
-                      : 'Follow suit; if void, overtrump when possible'
+                  ? 'Follow suit; overtake if possible. If void, play a spade if held'
                     : 'Choose a card to lead'
                   : `${PLAYERS[game.turn]} is playing…`
                 : isMatchComplete
@@ -499,6 +507,16 @@ function App() {
 
 function formatScore(score: number): string {
   return score > 0 ? `+${score.toFixed(1)}` : score.toFixed(1)
+}
+
+function redealDescription(reason: NonNullable<MatchState['redealReason']>): string {
+  if (reason === 'no-spades') {
+    return 'A player had no spades, so the hand was redealt.'
+  }
+  if (reason === 'no-face-card') {
+    return 'A player had no J, Q, K, or A, so the hand was redealt.'
+  }
+  return 'The calls totaled less than 8, so the hand was redealt.'
 }
 
 export default App

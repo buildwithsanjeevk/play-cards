@@ -1,4 +1,10 @@
-import { createDeck, dealCards, shuffleDeck, type Card, type Hands, type Suit } from './cards'
+import {
+  createDeck,
+  dealCards,
+  shuffleDeck,
+  type Card,
+  type Hands,
+} from './cards'
 
 export interface PlayedCard {
   playerIndex: number
@@ -26,23 +32,20 @@ export function getLegalCards(
   if (!leadSuit) return [...hand]
 
   const followingSuit = hand.filter((card) => card.suit === leadSuit)
-  if (followingSuit.length > 0) return followingSuit
+  if (followingSuit.length > 0) {
+    const highestLedCard = trick
+      .filter(({ card }) => card.suit === leadSuit)
+      .reduce((highest, current) =>
+        current.card.rank > highest.card.rank ? current : highest,
+      ).card.rank
+    const higherCards = followingSuit.filter(
+      (card) => card.rank > highestLedCard,
+    )
+    return higherCards.length > 0 ? higherCards : followingSuit
+  }
 
   const spadesInHand = hand.filter((card) => card.suit === 'spades')
-  if (spadesInHand.length === 0) return [...hand]
-
-  const highestSpade = trick
-    .filter(({ card }) => card.suit === 'spades')
-    .reduce<number | undefined>(
-      (highest, { card }) =>
-        highest === undefined || card.rank > highest ? card.rank : highest,
-      undefined,
-    )
-  const winningSpades = spadesInHand.filter(
-    (card) => highestSpade === undefined || card.rank > highestSpade,
-  )
-
-  return winningSpades.length > 0 ? winningSpades : [...hand]
+  return spadesInHand.length > 0 ? spadesInHand : [...hand]
 }
 
 export function getTrickWinner(trick: readonly PlayedCard[]): number {
@@ -149,8 +152,4 @@ export function advanceRoundBots(state: RoundState): RoundState {
 
 export function playRoundHumanCard(state: RoundState, card: Card): RoundState {
   return advanceRoundBots(applyCard(state, HUMAN_PLAYER, card))
-}
-
-export function getLeadSuit(trick: readonly PlayedCard[]): Suit | undefined {
-  return trick[0]?.card.suit
 }

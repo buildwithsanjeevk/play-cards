@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createDeck } from './cards'
+import { createDeck, type Card } from './cards'
 import {
   continueMatch,
   createMatch,
@@ -10,18 +10,143 @@ import {
 import { getLegalCards } from './play'
 import { calculateRoundScores } from './scoring'
 
+const makeStandardDeck = () => createDeck()
+
+function deckFromHands(hands: Card[][]): Card[] {
+  return Array.from({ length: 13 }, (_, cardIndex) =>
+    hands.map((hand) => hand[cardIndex]),
+  ).flat()
+}
+
+function createDeckWithFirstHand(firstHand: Card[]): Card[] {
+  const deck = createDeck()
+  const firstHandKeys = new Set(
+    firstHand.map(({ suit, rank }) => `${suit}-${rank}`),
+  )
+  const remaining = deck.filter(
+    ({ suit, rank }) => !firstHandKeys.has(`${suit}-${rank}`),
+  )
+  const hands: Card[][] = [firstHand, [], [], []]
+
+  remaining.forEach((card, index) => {
+    hands[1 + (index % 3)].push(card)
+  })
+
+  return deckFromHands(hands)
+}
+
+function createLowCallDeck(): Card[] {
+  const deck = createDeck()
+  const get = (suit: Card['suit'], rank: Card['rank']) =>
+    deck.find((candidate) => candidate.suit === suit && candidate.rank === rank)!
+
+  const botHands = [
+    [get('spades', 2), get('clubs', 14), get('clubs', 11)],
+    [get('spades', 3), get('diamonds', 14), get('diamonds', 11)],
+    [get('spades', 4), get('hearts', 14), get('hearts', 11)],
+  ]
+  const humanHand = [
+    ...deck.filter(
+      (candidate) =>
+        candidate.suit === 'spades' &&
+        ![2, 3, 4].includes(candidate.rank),
+    ),
+    get('clubs', 13),
+    get('diamonds', 13),
+    get('hearts', 13),
+  ]
+  const used = new Set(
+    [...botHands.flat(), ...humanHand].map(
+      ({ suit, rank }) => `${suit}-${rank}`,
+    ),
+  )
+  const remaining = deck.filter(
+    ({ suit, rank }) => !used.has(`${suit}-${rank}`),
+  )
+
+  botHands.forEach((hand, botIndex) => {
+    hand.push(...remaining.slice(botIndex * 10, botIndex * 10 + 10))
+  })
+
+  return deckFromHands([humanHand, ...botHands])
+}
+
 describe('Call Break bidding and match', () => {
   it('lets the human bid from 1 to 13, then lets bots bid automatically', () => {
-    const opening = createMatch(createDeck())
-    const playing = submitHumanBid(opening, 1)
+    const opening = createMatch({
+      deck: makeStandardDeck(),
+      makeDeck: makeStandardDeck,
+      firstDealerIndex: 3,
+    })
+    const playing = submitHumanBid(opening, 13, makeStandardDeck)
 
     expect(opening.phase).toBe('bidding')
     expect(opening.bids[0]).toBeNull()
     expect(playing.phase).toBe('playing')
     expect(playing.bids.every((bid) => bid !== null)).toBe(true)
     expect(playing.turn).toBe(0)
-    expect(() => submitHumanBid(opening, 0)).toThrow(RangeError)
-    expect(() => submitHumanBid(opening, 14)).toThrow(RangeError)
+    expect(() =>
+      submitHumanBid(opening, 0, makeStandardDeck),
+    ).toThrow(RangeError)
+    expect(() =>
+      submitHumanBid(opening, 14, makeStandardDeck),
+    ).toThrow(RangeError)
+  })
+
+  it('redeals if any player has no spade', () => {
+    const invalidDeck = createDeckWithFirstHand(
+      createDeck().filter((candidate) => candidate.suit !== 'spades').slice(0, 13),
+    )
+    const game = createMatch({
+      deck: invalidDeck,
+      makeDeck: makeStandardDeck,
+      firstDealerIndex: 3,
+    })
+
+    expect(game.redealCount).toBe(1)
+    expect(game.redealReason).toBe('no-spades')
+    expect(game.hands[0].some((candidate) => candidate.suit === 'spades')).toBe(true)
+  })
+
+  it('redeals if any player has no face card', () => {
+    const deck = createDeck()
+    const firstHand = [
+      ...deck.filter(
+        (candidate) =>
+          candidate.suit === 'spades' && candidate.rank < 11,
+      ),
+      ...deck.filter(
+        (candidate) =>
+          candidate.suit !== 'spades' && candidate.rank < 11,
+      ).slice(0, 4),
+    ]
+    const invalidDeck = createDeckWithFirstHand(firstHand)
+    const game = createMatch({
+      deck: invalidDeck,
+      makeDeck: makeStandardDeck,
+      firstDealerIndex: 3,
+    })
+
+    expect(game.redealCount).toBe(1)
+    expect(game.redealReason).toBe('no-face-card')
+    expect(game.hands.every((hand) => hand.some((candidate) => candidate.rank >= 11))).toBe(true)
+  })
+
+  it('redeals with the same dealer when the total calls are below eight', () => {
+    const lowCallDeck = createLowCallDeck()
+    const game = createMatch({
+      deck: lowCallDeck,
+      makeDeck: () => lowCallDeck,
+      firstDealerIndex: 3,
+    })
+    const afterBid = submitHumanBid(game, 1, () => lowCallDeck)
+
+    expect(afterBid.phase).toBe('bidding')
+    expect(afterBid.roundNumber).toBe(1)
+    expect(afterBid.dealerIndex).toBe(game.dealerIndex)
+    expect(afterBid.redealCount).toBe(1)
+    expect(afterBid.redealReason).toBe('low-bid-total')
+    expect(afterBid.bids).toEqual([null, null, null, null])
   })
 
   it('scores bids, overtricks, and missed calls', () => {
@@ -31,7 +156,15 @@ describe('Call Break bidding and match', () => {
   })
 
   it('plays thirteen tricks and records the round score', () => {
-    let game = submitHumanBid(createMatch(createDeck()), 2)
+    let game = submitHumanBid(
+      createMatch({
+        deck: makeStandardDeck(),
+        makeDeck: makeStandardDeck,
+        firstDealerIndex: 3,
+      }),
+      13,
+      makeStandardDeck,
+    )
 
     while (game.phase === 'playing') {
       const legalCard = getLegalCards(game.hands[0], game.currentTrick)[0]
@@ -46,16 +179,21 @@ describe('Call Break bidding and match', () => {
   })
 
   it('runs 15 rounds, accumulates scores, and names the winner', () => {
-    let game = createMatch(createDeck())
+    const makeDeck = makeStandardDeck
+    let game = createMatch({
+      deck: makeDeck(),
+      makeDeck,
+      firstDealerIndex: 3,
+    })
 
     while (game.phase !== 'matchComplete') {
       if (game.phase === 'bidding') {
-        game = submitHumanBid(game, 1)
+        game = submitHumanBid(game, 13, makeDeck)
       } else if (game.phase === 'playing') {
         const legalCard = getLegalCards(game.hands[0], game.currentTrick)[0]
         game = playHumanCard(game, legalCard)
       } else {
-        game = continueMatch(game, createDeck())
+        game = continueMatch(game, makeDeck)
       }
     }
 
@@ -74,14 +212,16 @@ describe('Call Break bidding and match', () => {
     expect(getMatchWinners(game).length).toBeGreaterThan(0)
   })
 
-  it('only allows continuing after a completed, non-final round', () => {
-    const game = createMatch(createDeck())
-
-    expect(() => continueMatch(game, createDeck())).toThrow(/not ready/)
-  })
-
   it('lets bots lead when the dealer rotation makes a bot first', () => {
-    let game = submitHumanBid(createMatch(createDeck()), 1)
+    let game = submitHumanBid(
+      createMatch({
+        deck: makeStandardDeck(),
+        makeDeck: makeStandardDeck,
+        firstDealerIndex: 3,
+      }),
+      13,
+      makeStandardDeck,
+    )
 
     while (game.phase === 'playing') {
       const legalCard = getLegalCards(game.hands[0], game.currentTrick)[0]
@@ -89,12 +229,23 @@ describe('Call Break bidding and match', () => {
     }
 
     game = submitHumanBid(
-      continueMatch(game, createDeck()),
-      1,
+      continueMatch(game, makeStandardDeck),
+      13,
+      makeStandardDeck,
     )
 
     expect(game.phase).toBe('playing')
     expect(game.turn).toBe(0)
     expect(game.currentTrick.length).toBeGreaterThan(0)
+  })
+
+  it('only allows continuing after a completed, non-final round', () => {
+    const game = createMatch({
+      deck: makeStandardDeck(),
+      makeDeck: makeStandardDeck,
+      firstDealerIndex: 3,
+    })
+
+    expect(() => continueMatch(game, makeStandardDeck)).toThrow(/not ready/)
   })
 })

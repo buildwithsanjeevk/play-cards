@@ -926,6 +926,16 @@
   font-size: 10px;
 }
 
+.phase-copy .redeal-warning {
+  margin-top: 9px;
+  color: #9a6a22;
+  font-weight: 650;
+}
+
+.redeal-warning::before {
+  content: '↻ ';
+}
+
 .bid-controls {
   display: flex;
   align-items: center;
