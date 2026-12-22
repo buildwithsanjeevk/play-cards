@@ -141,7 +141,6 @@ function App() {
   const highestCallers = PLAYERS.filter(
     (_, playerIndex) => game.bids[playerIndex] === highestCall,
   )
-  const firstLeader = (game.dealerIndex + 1) % PLAYERS.length
 
   function submitBid() {
     try {
@@ -155,11 +154,17 @@ function App() {
           ),
         )
       } else {
-        setMessage(
-          nextGame.phase === 'playing'
-            ? 'All calls are in. Play a legal card.'
-            : 'Your call is recorded.',
-        )
+        if (
+          nextGame.phase === 'playing' &&
+          nextGame.bidWinnerIndex !== null
+        ) {
+          const winner = nextGame.bidWinnerIndex
+          setMessage(
+            `${PLAYERS[winner]} wins the highest call (${nextGame.bids[winner]}) and leads trick 1.`,
+          )
+        } else {
+          setMessage('Your call is recorded.')
+        }
       }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not submit your call.')
@@ -314,29 +319,56 @@ function App() {
         </section>
       )}
 
-      {game.phase === 'playing' && (
+      {(game.phase === 'playing' || isRoundComplete) &&
+        game.bidWinnerIndex !== null && (
         <section className="phase-panel call-summary" aria-label="Round calls">
           <div className="phase-copy">
             <p className="eyebrow">CALLS LOCKED · ROUND {game.roundNumber}</p>
             <h2>
-              Highest call: {highestCallers.join(', ')} · {highestCall}{' '}
-              {highestCall === 1 ? 'trick' : 'tricks'}
+              Bid winner: {PLAYERS[game.bidWinnerIndex]} · call{' '}
+              {game.bids[game.bidWinnerIndex]}
             </h2>
             <p>
-              No bid winner in Call Break. First lead: {PLAYERS[firstLeader]}{' '}
-              (next after dealer); each trick winner leads the next.
+              {highestCallers.length > 1
+                ? `Tied highest calls from ${highestCallers.join(', ')}; dealer-next clockwise tiebreak chose ${PLAYERS[game.bidWinnerIndex]}. `
+                : `Highest call from ${PLAYERS[game.bidWinnerIndex]}. `}
+              The bid winner leads trick 1; each trick winner leads the next.
+              Collection is visual only; scoring is unchanged.
             </p>
           </div>
           <div className="call-total">
             <span>CALL TOTAL</span>
             <strong>{bidTotal}<small> / 8 min</small></strong>
           </div>
-          <div className="bid-summary">
+          <div className="bid-summary" aria-label="All revealed calls">
             {game.bids.map((bid, playerIndex) => (
               <span className="bid-made" key={playerIndex}>
                 {PLAYERS[playerIndex]} <strong>{bid}</strong>
               </span>
             ))}
+          </div>
+          <div
+            className="bid-collection"
+            role="status"
+            aria-label={`Visual bid collection for ${PLAYERS[game.bidWinnerIndex]}`}
+          >
+            <div className="collection-coins" aria-hidden="true">
+              {game.bids.map((bid, playerIndex) => (
+                <span className="collection-coin" key={playerIndex}>
+                  {bid}
+                </span>
+              ))}
+            </div>
+            <span className="collection-arrow" aria-hidden="true">→</span>
+            <div className="collection-winner">
+              <span className="winner-mark">
+                {PLAYERS[game.bidWinnerIndex][0]}
+              </span>
+              <span>
+                <strong>{PLAYERS[game.bidWinnerIndex]}</strong>
+                <small>collects the visual bid pot · leads trick 1</small>
+              </span>
+            </div>
           </div>
         </section>
       )}

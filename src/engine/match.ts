@@ -41,6 +41,7 @@ export interface MatchState extends RoundState {
   roundNumber: number
   dealerIndex: number
   bids: Bids
+  bidWinnerIndex: number | null
   biddingTurn: number
   phase: MatchPhase
   roundScores: PlayerScores
@@ -82,17 +83,14 @@ function advanceBotBids(state: MatchState, makeDeck: DeckFactory): MatchState {
 
   while (next.phase === 'bidding') {
     if (next.bids.every((bid) => bid !== null)) {
-      const bidTotal = next.bids.reduce<number>(
-        (total, bid) => total + (bid ?? 0),
-        0,
-      )
+      const completedBids = next.bids.map((bid) => {
+        if (bid === null) {
+          throw new Error('Cannot resolve the auction before all calls are made.')
+        }
+        return bid
+      }) as PlayerScores
+      const bidTotal = completedBids.reduce((total, bid) => total + bid, 0)
       if (bidTotal < 8) {
-        const rejectedBids = next.bids.map((bid) => {
-          if (bid === null) {
-            throw new Error('Cannot redeal before all calls are made.')
-          }
-          return bid
-        }) as PlayerScores
         return createBiddingRound({
           deck: makeDeck(),
           makeDeck,
@@ -103,14 +101,19 @@ function advanceBotBids(state: MatchState, makeDeck: DeckFactory): MatchState {
           redealCount: next.redealCount + 1,
           redealReason: 'low-bid-total',
           redealBidTotal: bidTotal,
-          redealBids: rejectedBids,
+          redealBids: completedBids,
         })
       }
 
+      const bidWinnerIndex = getBidWinnerIndex(
+        completedBids,
+        next.dealerIndex,
+      )
       const playingState = {
         ...next,
         phase: 'playing' as const,
-        turn: (next.dealerIndex + 1) % 4,
+        bidWinnerIndex,
+        turn: bidWinnerIndex,
       }
       return {
         ...playingState,
@@ -165,6 +168,7 @@ function createBiddingRound(
       roundNumber: options.roundNumber,
       dealerIndex: options.dealerIndex,
       bids: [null, null, null, null],
+      bidWinnerIndex: null,
       biddingTurn: firstPlayerIndex,
       phase: 'bidding',
       roundScores: [0, 0, 0, 0],
@@ -177,6 +181,32 @@ function createBiddingRound(
     },
     options.makeDeck,
   )
+}
+
+export function getBidWinnerIndex(
+  bids: readonly (number | null)[],
+  dealerIndex: number,
+): number {
+  if (!Number.isInteger(dealerIndex) || dealerIndex < 0 || dealerIndex > 3) {
+    throw new RangeError('The dealer index must be between 0 and 3.')
+  }
+  if (bids.length !== 4) {
+    throw new RangeError('A bid winner requires exactly four calls.')
+  }
+
+  const completedBids = bids.map((bid) => {
+    if (bid === null) {
+      throw new Error('Cannot determine a bid winner before all calls are made.')
+    }
+    return bid
+  })
+  const highestBid = Math.max(...completedBids)
+  for (let distance = 1; distance <= 4; distance += 1) {
+    const playerIndex = (dealerIndex + distance) % 4
+    if (completedBids[playerIndex] === highestBid) return playerIndex
+  }
+
+  throw new Error('No bid winner could be determined.')
 }
 
 export function createMatch(options: MatchOptions = {}): MatchState {

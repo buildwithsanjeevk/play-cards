@@ -3,6 +3,7 @@ import { createDeck, type Card } from './cards'
 import {
   continueMatch,
   createMatch,
+  getBidWinnerIndex,
   getMatchWinners,
   playHumanCard,
   submitHumanBid,
@@ -84,6 +85,14 @@ describe('Call Break bidding and match', () => {
     expect(opening.bids[0]).toBeNull()
     expect(playing.phase).toBe('playing')
     expect(playing.bids.every((bid) => bid !== null)).toBe(true)
+    expect(playing.bidWinnerIndex).toBe(
+      getBidWinnerIndex(playing.bids, playing.dealerIndex),
+    )
+    if (playing.bidWinnerIndex === 0) {
+      expect(playing.currentTrick).toHaveLength(0)
+    } else {
+      expect(playing.currentTrick[0]?.playerIndex).toBe(playing.bidWinnerIndex)
+    }
     expect(playing.turn).toBe(0)
     expect(() =>
       submitHumanBid(opening, 0, makeStandardDeck),
@@ -91,6 +100,12 @@ describe('Call Break bidding and match', () => {
     expect(() =>
       submitHumanBid(opening, 14, makeStandardDeck),
     ).toThrow(RangeError)
+  })
+
+  it('breaks a highest-call tie by dealer-next clockwise order', () => {
+    expect(getBidWinnerIndex([2, 5, 5, 1], 0)).toBe(1)
+    expect(getBidWinnerIndex([2, 5, 5, 1], 1)).toBe(2)
+    expect(() => getBidWinnerIndex([2, 5, 5, 1], 4)).toThrow(RangeError)
   })
 
   it('redeals if any player has no spade', () => {
@@ -151,6 +166,7 @@ describe('Call Break bidding and match', () => {
       afterBid.redealBids?.reduce((total, bid) => total + bid, 0),
     )
     expect(afterBid.redealBids).not.toBeNull()
+    expect(afterBid.bidWinnerIndex).toBeNull()
     expect(afterBid.bids).toEqual([null, null, null, null])
   })
 
@@ -218,7 +234,7 @@ describe('Call Break bidding and match', () => {
     expect(getMatchWinners(game).length).toBeGreaterThan(0)
   })
 
-  it('lets bots lead when the dealer rotation makes a bot first', () => {
+  it('lets the winning caller lead after dealer rotation', () => {
     let game = submitHumanBid(
       createMatch({
         deck: makeStandardDeck(),
@@ -241,8 +257,9 @@ describe('Call Break bidding and match', () => {
     )
 
     expect(game.phase).toBe('playing')
+    expect(game.bidWinnerIndex).toBe(0)
     expect(game.turn).toBe(0)
-    expect(game.currentTrick.length).toBeGreaterThan(0)
+    expect(game.currentTrick).toHaveLength(0)
   })
 
   it('only allows continuing after a completed, non-final round', () => {
