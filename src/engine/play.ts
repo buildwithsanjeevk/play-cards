@@ -15,6 +15,7 @@ export interface RoundState {
   hands: Hands
   currentTrick: PlayedCard[]
   lastTrick: PlayedCard[] | null
+  lastTrickWinner: number | null
   turn: number
   trickNumber: number
   tricksWon: [number, number, number, number]
@@ -73,6 +74,7 @@ export function createRound(
     hands: dealCards(deck, firstPlayerIndex),
     currentTrick: [],
     lastTrick: null,
+    lastTrickWinner: null,
     turn: firstPlayerIndex,
     trickNumber: 1,
     tricksWon: [0, 0, 0, 0],
@@ -132,6 +134,7 @@ function applyCard(
     hands,
     currentTrick: [],
     lastTrick: currentTrick,
+    lastTrickWinner: winner,
     turn: winner,
     trickNumber,
     tricksWon,

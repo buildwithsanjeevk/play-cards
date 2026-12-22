@@ -146,6 +146,11 @@ describe('Call Break bidding and match', () => {
     expect(afterBid.dealerIndex).toBe(game.dealerIndex)
     expect(afterBid.redealCount).toBe(1)
     expect(afterBid.redealReason).toBe('low-bid-total')
+    expect(afterBid.redealBidTotal).toBeLessThan(8)
+    expect(afterBid.redealBidTotal).toBe(
+      afterBid.redealBids?.reduce((total, bid) => total + bid, 0),
+    )
+    expect(afterBid.redealBids).not.toBeNull()
     expect(afterBid.bids).toEqual([null, null, null, null])
   })
 
@@ -175,6 +180,7 @@ describe('Call Break bidding and match', () => {
     expect(game.roundNumber).toBe(1)
     expect(game.history).toHaveLength(1)
     expect(game.tricksWon.reduce((total, tricks) => total + tricks, 0)).toBe(13)
+    expect(game.lastTrickWinner).not.toBeNull()
     expect(game.totalScores).toEqual(game.roundScores)
   })
 

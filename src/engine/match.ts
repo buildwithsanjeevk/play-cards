@@ -48,6 +48,8 @@ export interface MatchState extends RoundState {
   history: RoundResult[]
   redealCount: number
   redealReason: RedealReason | null
+  redealBidTotal: number | null
+  redealBids: PlayerScores | null
 }
 
 interface BiddingRoundOptions {
@@ -59,6 +61,8 @@ interface BiddingRoundOptions {
   history: RoundResult[]
   redealCount: number
   redealReason: RedealReason | null
+  redealBidTotal: number | null
+  redealBids: PlayerScores | null
 }
 
 const makeShuffledDeck: DeckFactory = () => shuffleDeck(createDeck())
@@ -83,6 +87,12 @@ function advanceBotBids(state: MatchState, makeDeck: DeckFactory): MatchState {
         0,
       )
       if (bidTotal < 8) {
+        const rejectedBids = next.bids.map((bid) => {
+          if (bid === null) {
+            throw new Error('Cannot redeal before all calls are made.')
+          }
+          return bid
+        }) as PlayerScores
         return createBiddingRound({
           deck: makeDeck(),
           makeDeck,
@@ -92,6 +102,8 @@ function advanceBotBids(state: MatchState, makeDeck: DeckFactory): MatchState {
           history: next.history,
           redealCount: next.redealCount + 1,
           redealReason: 'low-bid-total',
+          redealBidTotal: bidTotal,
+          redealBids: rejectedBids,
         })
       }
 
@@ -140,6 +152,8 @@ function createBiddingRound(
         deck: options.makeDeck(),
         redealCount: options.redealCount + 1,
         redealReason: invalidReason,
+        redealBidTotal: null,
+        redealBids: null,
       },
       attempts + 1,
     )
@@ -158,6 +172,8 @@ function createBiddingRound(
       history: options.history,
       redealCount: options.redealCount,
       redealReason: options.redealReason,
+      redealBidTotal: options.redealBidTotal,
+      redealBids: options.redealBids,
     },
     options.makeDeck,
   )
@@ -180,6 +196,8 @@ export function createMatch(options: MatchOptions = {}): MatchState {
     history: [],
     redealCount: 0,
     redealReason: null,
+    redealBidTotal: null,
+    redealBids: null,
   })
 }
 
@@ -265,6 +283,8 @@ export function continueMatch(
     history: state.history,
     redealCount: 0,
     redealReason: null,
+    redealBidTotal: null,
+    redealBids: null,
   })
 }
 

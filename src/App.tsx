@@ -133,13 +133,27 @@ function App() {
   const isMatchComplete = game.phase === 'matchComplete'
   const isRoundComplete = game.phase === 'roundComplete' || isMatchComplete
   const winners = isMatchComplete ? getMatchWinners(game) : []
+  const bidTotal = game.bids.reduce<number>(
+    (total, bid) => total + (bid ?? 0),
+    0,
+  )
+  const highestCall = Math.max(...game.bids.map((bid) => bid ?? 0))
+  const highestCallers = PLAYERS.filter(
+    (_, playerIndex) => game.bids[playerIndex] === highestCall,
+  )
+  const firstLeader = (game.dealerIndex + 1) % PLAYERS.length
 
   function submitBid() {
     try {
       const nextGame = submitHumanBid(game, bidSelection)
       setGame(nextGame)
       if (nextGame.redealCount > game.redealCount && nextGame.redealReason) {
-        setMessage(redealDescription(nextGame.redealReason))
+        setMessage(
+          redealDescription(
+            nextGame.redealReason,
+            nextGame.redealBidTotal,
+          ),
+        )
       } else {
         setMessage(
           nextGame.phase === 'playing'
@@ -163,15 +177,28 @@ function App() {
         setMessage(`Round ${nextGame.roundNumber} complete. Your score: ${formatScore(nextGame.roundScores[0])}.`)
       } else if (nextGame.phase === 'matchComplete') {
         setMessage('The 15-round match is complete.')
-      } else if (nextGame.currentTrick.length > 0) {
-        setMessage('Follow suit if possible; trump when required.')
       } else {
-        const winner = nextGame.lastTrick?.find(
-          ({ playerIndex }) => playerIndex === nextGame.turn,
-        )
-        setMessage(
-          `${winner ? PLAYERS[winner.playerIndex] : 'A player'} won the trick.`,
-        )
+        const tricksCompleted = nextGame.trickNumber - game.trickNumber
+        if (tricksCompleted > 0 && nextGame.lastTrickWinner !== null) {
+          const winner = PLAYERS[nextGame.lastTrickWinner]
+          const laterTricks =
+            tricksCompleted > 1
+              ? ` Bots also completed ${tricksCompleted - 1} more trick${tricksCompleted === 2 ? '' : 's'}.`
+              : ''
+          const nextLead =
+            nextGame.currentTrick.length > 0
+              ? ` Bots have started trick ${nextGame.trickNumber}; play your card.`
+              : nextGame.lastTrickWinner === 0
+                ? ' You lead the next trick.'
+                : ` ${winner} leads the next trick.`
+          setMessage(`${winner} won the last trick.${laterTricks}${nextLead}`)
+        } else if (nextGame.currentTrick.length > 0) {
+          setMessage(
+            `${nextGame.currentTrick.length} bot card${nextGame.currentTrick.length === 1 ? '' : 's'} on table. Your turn.`,
+          )
+        } else {
+          setMessage('Your lead for the next trick.')
+        }
       }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not play that card.')
@@ -238,11 +265,26 @@ function App() {
             <p>
               Calls are 1–13. Bots bid automatically; dealer is {PLAYERS[game.dealerIndex]}.
             </p>
+            <p className="bid-total-status">
+              Calls placed: {game.bids.filter((bid) => bid !== null).length}/4 ·
+              total {bidTotal} · at least 8 is required
+            </p>
             {game.redealReason && (
               <p className="redeal-warning" role="status">
-                {redealDescription(game.redealReason)} ({game.redealCount} redeal
-                {game.redealCount === 1 ? '' : 's'} this round)
+                {redealDescription(
+                  game.redealReason,
+                  game.redealBidTotal,
+                )}{' '}
+                ({game.redealCount} redeal{game.redealCount === 1 ? '' : 's'} this round)
               </p>
+            )}
+            {game.redealBids && (
+              <div className="redeal-bids">
+                Previous calls:{' '}
+                {game.redealBids
+                  .map((bid, playerIndex) => `${PLAYERS[playerIndex]} ${bid}`)
+                  .join(' · ')}
+              </div>
             )}
           </div>
           <div className="bid-controls">
@@ -266,6 +308,33 @@ function App() {
             {game.bids.map((bid, playerIndex) => (
               <span className={bid === null ? '' : 'bid-made'} key={playerIndex}>
                 {PLAYERS[playerIndex]} <strong>{bid ?? '—'}</strong>
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {game.phase === 'playing' && (
+        <section className="phase-panel call-summary" aria-label="Round calls">
+          <div className="phase-copy">
+            <p className="eyebrow">CALLS LOCKED · ROUND {game.roundNumber}</p>
+            <h2>
+              Highest call: {highestCallers.join(', ')} · {highestCall}{' '}
+              {highestCall === 1 ? 'trick' : 'tricks'}
+            </h2>
+            <p>
+              No bid winner in Call Break. First lead: {PLAYERS[firstLeader]}{' '}
+              (next after dealer); each trick winner leads the next.
+            </p>
+          </div>
+          <div className="call-total">
+            <span>CALL TOTAL</span>
+            <strong>{bidTotal}<small> / 8 min</small></strong>
+          </div>
+          <div className="bid-summary">
+            {game.bids.map((bid, playerIndex) => (
+              <span className="bid-made" key={playerIndex}>
+                {PLAYERS[playerIndex]} <strong>{bid}</strong>
               </span>
             ))}
           </div>
@@ -345,11 +414,20 @@ function App() {
                   : game.phase === 'bidding'
                   ? `${PLAYERS[game.biddingTurn]} CALLING`
                   : game.phase === 'playing'
-                    ? `TRICK ${game.trickNumber} · ${PLAYERS[game.turn]}'S TURN`
+                    ? `TRICK ${game.trickNumber} · ${game.turn === 0 ? 'YOUR TURN' : `${PLAYERS[game.turn]}'S TURN`}`
                     : isMatchComplete
                       ? 'MATCH COMPLETE'
                       : 'ROUND COMPLETE'}
               </p>
+              {game.phase === 'playing' && game.turn === 0 && (
+                <p className="table-substatus">
+                  {game.currentTrick.length > 0
+                    ? `${game.currentTrick.length} opponent card${game.currentTrick.length === 1 ? '' : 's'} played · your turn`
+                    : game.lastTrickWinner !== null
+                      ? `${PLAYERS[game.lastTrickWinner]} won the previous trick · you lead`
+                      : 'You lead the first trick'}
+                </p>
+              )}
               <div className="trick-cards" aria-live="polite">
                 {visibleTrick.map(({ playerIndex, card }) => (
                   <div
@@ -369,24 +447,24 @@ function App() {
                     </span>
                   </div>
                 ))}
-                  {pendingCard && (
-                    <div
-                      className="trick-card position-0 pending-card"
-                      aria-label={`Preview: ${cardLabel(pendingCard.rank)} of ${pendingCard.suit}, not played`}
+                {pendingCard && (
+                  <div
+                    className="trick-card position-0 pending-card"
+                    aria-label={`Preview: ${cardLabel(pendingCard.rank)} of ${pendingCard.suit}, not played`}
+                  >
+                    <span
+                      className={
+                        pendingCard.suit === 'hearts' ||
+                        pendingCard.suit === 'diamonds'
+                          ? 'red'
+                          : 'black'
+                      }
                     >
-                      <span
-                        className={
-                          pendingCard.suit === 'hearts' ||
-                          pendingCard.suit === 'diamonds'
-                            ? 'red'
-                            : 'black'
-                        }
-                      >
-                        {cardLabel(pendingCard.rank)}
-                        <span>{SUIT_SYMBOLS[pendingCard.suit]}</span>
-                      </span>
-                    </div>
-                  )}
+                      {cardLabel(pendingCard.rank)}
+                      <span>{SUIT_SYMBOLS[pendingCard.suit]}</span>
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -509,14 +587,17 @@ function formatScore(score: number): string {
   return score > 0 ? `+${score.toFixed(1)}` : score.toFixed(1)
 }
 
-function redealDescription(reason: NonNullable<MatchState['redealReason']>): string {
+function redealDescription(
+  reason: NonNullable<MatchState['redealReason']>,
+  bidTotal?: number | null,
+): string {
   if (reason === 'no-spades') {
-    return 'A player had no spades, so the hand was redealt.'
+    return 'A player had no spades, so the same dealer redealt.'
   }
   if (reason === 'no-face-card') {
-    return 'A player had no J, Q, K, or A, so the hand was redealt.'
+    return 'A player had no J, Q, K, or A, so the same dealer redealt.'
   }
-  return 'The calls totaled less than 8, so the hand was redealt.'
+  return `Calls totaled ${bidTotal ?? 'less than 8'}; at least 8 is required. The same dealer redealt.`
 }
 
 export default App

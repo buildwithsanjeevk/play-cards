@@ -329,6 +329,15 @@
   letter-spacing: 1.8px;
 }
 
+.table-substatus {
+  position: relative;
+  z-index: 1;
+  margin: 0 0 8px;
+  color: rgba(241,242,221,.72);
+  font-size: 9px;
+  font-weight: 600;
+}
+
 .trick-cards {
   position: relative;
   z-index: 1;
@@ -932,8 +941,41 @@
   font-weight: 650;
 }
 
+.phase-copy .bid-total-status {
+  color: #6f8075;
+  font-weight: 650;
+}
+
 .redeal-warning::before {
   content: '↻ ';
+}
+
+.redeal-bids {
+  margin-top: 7px;
+  color: #8a795e;
+  font-size: 9px;
+}
+
+.call-total {
+  display: grid;
+  justify-items: end;
+  gap: 3px;
+  color: #829087;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+
+.call-total strong {
+  color: #355e45;
+  font-size: 20px;
+  letter-spacing: 0;
+}
+
+.call-total small {
+  color: #829087;
+  font-size: 9px;
+  font-weight: 600;
 }
 
 .bid-controls {
@@ -1065,6 +1107,10 @@
 
   .bid-controls {
     justify-content: flex-start;
+  }
+
+  .call-total {
+    justify-items: start;
   }
 
   .bid-summary {
